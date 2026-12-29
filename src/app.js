@@ -1,5 +1,5 @@
-import {SP, EL} from '../data/species.js';
-import {REACTIONS, FAM, SAFE, WHERE, NOREACT, DANGER} from '../data/reactions.js';
+import {EL} from '../data/species.js';
+import {REACTIONS, FAM, SAFE, WHERE, NONE, DANGER, SP, matches} from '../data/all.js';
 import {SOURCES, CHECKED_ON} from '../data/sources.js';
 import {experiment, atoms, thumb, webglOk} from './lab.js';
 
@@ -11,10 +11,20 @@ const t1 = ([en,zh]) => lang==='en' ? en : lang==='zh' ? zh : `${zh} · ${en}`;
 const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const GL = webglOk();
 const sub = f => f.replace(/([A-Za-z\)])(\d+)(?![+\-]$)/g, '$1<sub>$2</sub>').replace(/(\d?)([+\-])$/, (m,n,s) => `<sup>${n}${s==='-'?'−':'+'}</sup>`);
-const formula = k => k==='I3-' ? 'I<sub>3</sub><sup>−</sup>' : k==='Zn2+'||k==='Cu2+' ? k.slice(0,2)+'<sup>2+</sup>' : k==='Starch' ? 'starch' : k==='Starch·I3-' ? 'starch·I<sub>3</sub><sup>−</sup>' : sub(SP[k][0]);
+const formula = k => {
+  const f = SP[k][0];
+  if (k==='I3-') return 'I<sub>3</sub><sup>−</sup>';
+  if (k==='Zn2+'||k==='Cu2+') return k.slice(0,2)+'<sup>2+</sup>';
+  if (k==='Starch') return 'starch'; if (k==='Starch·I3-') return 'starch·I<sub>3</sub><sup>−</sup>';
+  if (f.includes('^')) { const [base,q] = f.split('^'); return sub(base)+`<sup>${q.replace('-','−')}</sup>`; }
+  return sub(f);
+};
+const COND = {heat:['heat','加热'], electricity:['electricity','通电'], electric:['electricity','通电'], light:['light','光'], yeast:['yeast','酵母']};
+const condText = r => { const c = r.cond; if (!c) return ''; if (c.startsWith('cat:')) { const n=c.slice(4); return n==='enzyme' ? t1(['enzyme','酶']) : `${t1(['catalyst','催化剂'])} ${n==='zeolite'?t1(['zeolite','沸石']):sub(n)}`; } return COND[c] ? t1(COND[c]) : ''; };
 function equation(r, states=true){
-  const side = l => l.map(([n,k,s]) => `${n>1?n+' ':''}${formula(k)}${states&&s?`<i class="st">(${s})</i>`:''}`).join(' + ');
-  return `<span class="eq">${side(r.left)} <b>${r.rev?'⇌':'→'}</b> ${side(r.right)}</span>`;
+  const side = l => l.map(([n,k,s]) => `<span class="term">${n>1?n+' ':''}${formula(k)}${states&&s?`<i class="st">(${s})</i>`:''}</span>`).join(' + ');
+  const c = states ? condText(r) : '';
+  return `<span class="eq">${side(r.left)} <b>${r.rev?'⇌':'→'}${c?`<small class="ecnd">${c}</small>`:''}</b> ${side(r.right)}</span>`;
 }
 const byId = id => REACTIONS.find(r => r.id===id);
 const badge = r => `<span class="badge ${r.safe}">${r.safe==='home'?'🏠':r.safe==='school'?'🏫':'👀'} ${t1(SAFE[r.safe])}</span>`;
@@ -27,22 +37,25 @@ const filt = {fam:'', safe:'', q:''};
 const thumbs = {};
 let io = null;
 function home(){
-  const chips = (key, obj, all, icon) => `<div class="chips"><button data-f="${key}" data-v="" class="${filt[key]===''?'on':''}">${t1(all)}</button>${Object.entries(obj).map(([k,v]) => `<button data-f="${key}" data-v="${k}" class="${filt[key]===k?'on':''}">${icon?v[2]+' ':''}${t1(v)}</button>`).join('')}</div>`;
+  const count = k => REACTIONS.filter(r => r.fam===k).length;
+  const chips = (key, obj, all, icon) => `<div class="chips ${icon?'fams':''}"><button data-f="${key}" data-v="" class="${filt[key]===''?'on':''}">${t1(all)}${icon?` (${REACTIONS.length})`:''}</button>${Object.entries(obj).map(([k,v]) => `<button data-f="${key}" data-v="${k}" class="${filt[key]===k?'on':''}">${icon?v[2]+' ':''}${t1(v)}${icon?` (${count(k)})`:''}</button>`).join('')}</div>`;
   view.innerHTML = `<section class="hero"><h1>${T(['Mix it, see inside it','混一混，看里面'])}</h1>
-    <p>${t1([`${REACTIONS.length} reactions in 3D, down to the atoms`, `${REACTIONS.length}个反应，3D看到原子`])}</p></section>
+    <p>${t1([`${REACTIONS.length} experiments in ${Object.keys(FAM).length} groups`, `${REACTIONS.length}个实验，分成${Object.keys(FAM).length}类`])}</p></section>
     <input id="q" type="search" placeholder="${lang==='en'?'Search: vinegar, gold, CO2…':'搜索：醋、铁、CO2…'}" value="${esc(filt.q)}">
     ${chips('fam',FAM,['All kinds','全部类型'],1)}${chips('safe',SAFE,['Any safety','全部'])}
-    <div id="cards" class="cards"></div>`;
+    <div id="cards"></div>`;
   $('#q').oninput = e => { filt.q = e.target.value; list(); };
   $$('.chips button').forEach(b => b.onclick = () => { filt[b.dataset.f] = b.dataset.v; $$(`.chips button[data-f="${b.dataset.f}"]`).forEach(x => x.classList.toggle('on', x===b)); list(); });
   list();
+  $('.fams button.on')?.scrollIntoView({block:'nearest', inline:'center'});
 }
 function list(){
   const q = filt.q.trim().toLowerCase();
   const hit = r => !q || [r.name,r.word].flat().join(' ').toLowerCase().includes(q) || [...r.left,...r.right].some(([,k]) => [SP[k][0],SP[k][2],SP[k][3]].join(' ').toLowerCase().includes(q));
   const rs = REACTIONS.filter(r => (!filt.fam||r.fam===filt.fam) && (!filt.safe||r.safe===filt.safe) && hit(r));
-  $('#cards').innerHTML = rs.map(r => `<a class="card" href="#r-${r.id}"><div class="pic" data-id="${r.id}">${thumbs[r.id]?`<img src="${thumbs[r.id]}" alt="">`:FAM[r.fam][2]}</div>
-    <div class="meta"><h3>${T(r.name)}</h3>${badge(r)}</div></a>`).join('') || `<p class="empty">${t1(['Nothing found.','没有找到。'])}</p>`;
+  const card = r => `<a class="card" href="#r-${r.id}"><div class="pic" data-id="${r.id}">${thumbs[r.id]?`<img src="${thumbs[r.id]}" alt="">`:FAM[r.fam][2]}</div>
+    <div class="meta"><h3>${T(r.name)}</h3>${badge(r)}</div></a>`;
+  $('#cards').innerHTML = Object.entries(FAM).map(([k,f]) => { const g = rs.filter(r => r.fam===k); return g.length ? `<h3 class="famh">${f[2]} ${t1(f)} <em>${g.length}</em></h3><p class="famd">${t1([f[3],f[4]])}</p><div class="cards">${g.map(card).join('')}</div>` : ''; }).join('') || `<p class="empty">${t1(['Nothing found.','没有找到。'])}</p>`;
   if (!GL) return;
   io?.disconnect();
   const queue = []; let busy = false;
@@ -60,7 +73,7 @@ function player(box, r, mode){
   if (mode!=='atoms'){
     tools.push(`<div class="ctl"><span>🌡️ ${t1(['Temperature','温度'])}</span><div class="pick" data-k="temp"><button data-v="0">${t1(['Cool','低'])}</button><button data-v="1" class="on">${t1(['Room','常温'])}</button><button data-v="2">${t1(['Warm','高'])}</button></div></div>`);
     if (r.surface) tools.push(`<div class="ctl"><span>🪨 ${t1(['Solid pieces','固体'])}</span><div class="pick" data-k="fine"><button data-v="0" class="on">${t1(['Lump','块状'])}</button><button data-v="1">${t1(['Powder','粉末'])}</button></div></div>`);
-    if (r.cat) tools.push(`<div class="ctl"><span>⚙️ ${t1(['Helper (catalyst)','催化剂'])}</span><div class="pick" data-k="cat"><button data-v="1" class="on">${t1(['With','有'])}</button><button data-v="0">${t1(['Without','没有'])}</button></div></div>`);
+    if (r.cat) tools.push(`<div class="ctl"><span>⚙️ ${r.catName==='enzyme' ? t1(['Helper (enzyme)','酶']) : t1(['Helper (catalyst)','催化剂'])}</span><div class="pick" data-k="cat"><button data-v="1" class="on">${t1(['With','有'])}</button><button data-v="0">${t1(['Without','没有'])}</button></div></div>`);
   }
   box.innerHTML = `<div class="stage ${mode}"></div>
     <div class="caption"></div>
@@ -101,7 +114,7 @@ function player(box, r, mode){
   $$('.pick',box).forEach(g => $$('button',g).forEach(btn => btn.onclick = () => { opt[g.dataset.k] = +btn.dataset.v; $$('button',g).forEach(x=>x.classList.toggle('on',x===btn)); speed(); if (st.p>=1){ st.p=0; } st.play=true; shown=-1; onTick(st.p); }));
 }
 function elementsOf(list){ const o={}; list.forEach(([n,k]) => SP[k][1].atoms.forEach(([e]) => o[e]=(o[e]||0)+n)); return o; }
-const legend = r => Object.keys(elementsOf(r.left)).map(e => `<span><i style="background:${EL[e][0]}"></i>${e.length<3&&!['R','In','St'].includes(e)?e+' ':''}${t1([EL[e][2],EL[e][3]])}</span>`).join('');
+const legend = r => Object.keys(elementsOf(r.left)).map(e => `<span><i style="background:${EL[e][0]}"></i>${e.length<3&&!['R','In','St','Hb'].includes(e)?e+' ':''}${t1([EL[e][2],EL[e][3]])}</span>`).join('');
 
 // ---------- energy picture ----------
 function energy(r){
@@ -148,30 +161,58 @@ function reaction(id){
 }
 
 // ---------- mix lab ----------
-const SHELF = [
-  ['home',['Kitchen and home','厨房和家里'],[['vinegar','🍶','Vinegar','醋'],['soda','🧂','Baking soda','小苏打'],['salt','🧂','Salt','盐'],['water','💧','Water','水'],['oil','🫗','Cooking oil','食油'],['lemon','🍋','Lemon','柠檬'],['cabbage','🥬','Red cabbage juice','紫甘蓝汁'],['coin','🪙','Old copper coin','旧铜币'],['peroxide','🧴','3% peroxide','3%双氧水'],['yeast','🍞','Yeast','酵母'],['starch','🥔','Potato / rice','土豆/米饭'],['iodine','🟤','Iodine drops','碘液'],['chalk','🪨','Chalk / limestone','粉笔/石灰石'],['rain','🌧️','Rain with CO₂','含CO₂的雨']]],
-  ['metal',['Metals and ores','金属和矿石'],[['mg','🥈','Magnesium','镁'],['zn','🔩','Zinc','锌'],['cu','🟠','Copper','铜'],['ag','🥄','Silver','银'],['iron','📌','Iron nail','铁钉'],['na','⚪','Sodium','钠'],['fe2o3','🟫','Iron ore','铁矿'],['al2o3','⬜','Aluminium oxide','氧化铝']]],
-  ['lab',['Lab bottles','实验室药品'],[['hcl','🧪','Hydrochloric acid','盐酸'],['naoh','🧪','Sodium hydroxide','氢氧化钠'],['mgoh','🥛','Magnesium hydroxide','氢氧化镁'],['cuso4','🔵','Copper sulfate','硫酸铜'],['bluecrystal','💎','Blue crystals','蓝晶体'],['cuco3','🟢','Copper carbonate','碳酸铜'],['cao','🧱','Quicklime','生石灰'],['limewater','🫙','Limewater','石灰水'],['agno3','🧪','Silver nitrate','硝酸银'],['pbno3','☠️','Lead nitrate','硝酸铅'],['ki','🧪','Potassium iodide','碘化钾'],['bacl2','☠️','Barium chloride','氯化钡'],['na2so4','🧪','Sodium sulfate','硫酸钠'],['ethanol','🕯️','Alcohol (spirit)','酒精'],['glucose','🍬','Glucose','葡萄糖']]],
-  ['gas',['Gases','气体'],[['o2','🫧','Oxygen','氧气'],['h2','🎈','Hydrogen','氢气'],['n2','🌬️','Nitrogen','氮气'],['co2','💨','Carbon dioxide','二氧化碳'],['co','🏭','Carbon monoxide','一氧化碳'],['so2','🌋','Sulfur dioxide','二氧化硫'],['methane','🔥','Cooking gas (methane)','甲烷'],['ethene','🛢️','Ethene','乙烯']]],
-  ['add',['Add energy or a helper','加能量或帮手'],[['heat','♨️','Heat','加热'],['electric','⚡','Electricity','通电'],['light','☀️','Light','光照'],['leaf','🍃','Green leaf','绿叶'],['catalyst','⚙️','Catalyst','催化剂']]],
-  ['danger',['Cleaners (safety check)','清洁剂（安全提醒）'],[['bleach','🧽','Bleach','漂白水'],['toilet','🚽','Toilet cleaner','洁厕剂'],['ammonia','🪟','Ammonia cleaner','含氨清洁剂'],['drain','🪠','Drain cleaner','通渠剂']]]
-];
-const ITEM = {}; SHELF.forEach(([,,l]) => l.forEach(([k,i,en,zh]) => ITEM[k] = {i, n:[en,zh]}));
+const CONDS = [['heat','♨️','Heat','加热'],['electric','⚡','Electricity','通电'],['light','☀️','Light','光照'],['leaf','🍃','Green leaf','绿叶'],['yeast','🍞','Yeast','酵母'],['enzyme','🧬','Enzyme','酶'],['catalyst','⚙️','Catalyst','催化剂']];
+const CLEANERS = [['bleach','🧽','Bleach','漂白水'],['toilet','🚽','Toilet cleaner','洁厕剂'],['ammonia','🪟','Ammonia cleaner','含氨清洁剂'],['drain','🪠','Drain cleaner','通渠剂']];
+const NICE = { 'H2O':['💧','Water','水'], 'NaCl':['🧂','Salt','食盐'], 'NaHCO3':['🧂','Baking soda','小苏打'], 'CH3COOH':['🍶','Vinegar','醋'], 'H+':['🍋','Lemon juice','柠檬汁'], 'H^+':['🧪','Acid (H⁺ ions)','酸（氢离子）'],
+  'HIn':['🥬','Red cabbage juice','紫甘蓝汁'], 'H2O2':['🧴','Peroxide','双氧水'], 'CaCO3':['🪨','Chalk / limestone','粉笔/石灰石'], 'Starch':['🥔','Potato / rice','土豆/米饭'], 'I3-':['🟤','Iodine drops','碘液'],
+  'C12H22O11':['🍬','Table sugar','白糖'], 'C6H12O6':['🍯','Glucose','葡萄糖'], 'C6H10O5':['🍞','Bread, wood (starch / fibre)','面包、木头（淀粉/纤维）'], 'C2H5OH':['🕯️','Alcohol','酒精'], 'Fat':['🫗','Cooking oil / fat','食油/脂肪'],
+  'CH4':['🔥','Cooking gas (methane)','甲烷'], 'C':['⚫','Charcoal','木炭'], 'Fe':['📌','Iron','铁'], 'CuO':['⬛','Copper oxide','氧化铜'], 'H-turmeric':['🟡','Turmeric','姜黄'], 'H-pea':['🌸','Butterfly pea (bunga telang)','蝶豆花'],
+  'H-phph':['🧪','Phenolphthalein','酚酞'], 'H-litmus':['📄','Litmus','石蕊'], 'H-orange':['🟠','Methyl orange','甲基橙'], 'SiO2':['⏳','Sand (silica)','沙'], 'C8H18':['⛽','Petrol (octane)','汽油'] };
+const ACID_KEYS = ['HCl','H2SO4','H2SO3','HNO3','H3PO4','HCOOH','CH3COOH','C6H8O7','C4H6O6','C6H8O6','C3H6O3','H+','H^+','RCOOH','HI'];
+const METALS = ['Li','Na','K','Mg','Ca','Al','Fe','Zn','Cu','Ag','Pb','Sn','Ti','Hg'];
+const GASES = ['H2','O2','N2','Cl2','Br2','I2','O3','S','C','P4','Cl·','CO2','CO','SO2','SO3','NO','NO2','NH3','H2S','I3-','Starch'];
+const groupOf = k => { const els = Object.keys(Object.fromEntries(SP[k][1].atoms.map(a => [a[0],1]))), ions = SP[k][1].atoms.some(a => a[4]!==0);
+  if (METALS.includes(k)) return 'metal'; if (GASES.includes(k)) return 'gas'; if (ACID_KEYS.includes(k)) return 'acid';
+  if (k.startsWith('H-')||k==='HIn') return 'dye'; if (/OH/.test(k) && /^(Na|K|Li|Ca|Mg|Al|Fe|Zn|Ni|Co|Cu)\(?OH/.test(k)) return 'base';
+  if (els.every(e => e==='O'||METALS.includes(e)||['Mn','Si','Co','Ni','Cr'].includes(e)) && els.includes('O')) return 'oxide';
+  if ((els.includes('C') && els.includes('H') && !ions) || ['Fat','Glycerol','PE','C6','Hb','H2O2','H2O'].includes(k)) return k==='H2O'||k==='H2O2'?'kitchen':'carbon';
+  return 'salt'; };
+const GROUPS = [['kitchen',['Water','水']],['cond',['Add energy or a helper','加能量或帮手']],['metal',['Metals','金属']],['gas',['Gases and non-metals','气体和非金属']],['acid',['Acids','酸']],['base',['Bases','碱']],['salt',['Salts and minerals','盐和矿物']],['oxide',['Oxides and ores','氧化物和矿石']],['carbon',['Carbon compounds','含碳化合物']],['dye',['Indicator colours','指示剂']],['danger',['Cleaners (safety check)','清洁剂（安全提醒）']]];
+const ITEM = {};
+CONDS.forEach(([k,i,en,zh]) => ITEM[k] = {i, n:[en,zh], g:'cond'});
+CLEANERS.forEach(([k,i,en,zh]) => ITEM[k] = {i, n:[en,zh], g:'danger'});
+const ICON = {metal:'🔩', gas:'🫧', acid:'🧪', base:'🧴', salt:'🧂', oxide:'🟫', carbon:'🛢️', dye:'🎨', kitchen:'💧'};
+REACTIONS.forEach(r => r.mix.forEach(k => { if (ITEM[k] || !SP[k]) return; const g = groupOf(k), nice = NICE[k]; const cap = s => s[0].toUpperCase()+s.slice(1);
+  ITEM[k] = nice ? {i:nice[0], n:[nice[1],nice[2]], g, f:formula(k)} : {i:ICON[g], n:[cap(SP[k][2]),SP[k][3]], g, f:formula(k)}; }));
+const DKEY = {vinegar:'CH3COOH', peroxide:'H2O2', ethanol:'C2H5OH'};
+const DANGERS = DANGER.map(([a,b,t]) => [DKEY[a]||a, DKEY[b]||b, t]);
 const key = (a,b) => [a,b].sort().join('+');
 export function outcome(a,b){
   const k = key(a,b);
-  const d = DANGER.find(([x,y]) => key(x,y)===k); if (d) return {type:'danger', text:d[2]};
-  if ([a,b].some(x => ['bleach','toilet','ammonia','drain'].includes(x))) return {type:'danger', text:['Never mix cleaning products with anything.','清洁剂不要和任何东西混合。']};
-  const r = REACTIONS.find(r => key(...r.mix)===k); if (r) return {type:'react', r};
-  const n = NOREACT.find(([x,y]) => key(x,y)===k); if (n) return {type:'none', text:n[2]};
+  const d = DANGERS.find(([x,y]) => key(x,y)===k); if (d) return {type:'danger', text:d[2]};
+  if ([a,b].some(x => ITEM[x]?.g==='danger')) return {type:'danger', text:['Never mix cleaning products with anything.','清洁剂不要和任何东西混合。']};
+  const rs = matches(a,b).sort((x,y) => x.mix.length-y.mix.length);
+  const n = NONE.find(([x,y]) => key(x,y)===k); if (n) return {type:'none', text:n[2], rs};
+  if (rs.length) return {type:'react', rs};
   return {type:'unknown'};
 }
-let picked = [];
+let picked = [], shelfQ = '';
 function mix(){
-  const partners = a => a ? new Set(Object.keys(ITEM).filter(b => ['react','none','danger'].includes(outcome(a,b).type))) : null;
+  const partners = a => a ? new Set(Object.keys(ITEM).filter(b => b!==a && outcome(a,b).type!=='unknown')) : null;
+  const items = g => Object.entries(ITEM).filter(([,v]) => v.g===g).sort((x,y) => (NICE[y[0]]?1:0)-(NICE[x[0]]?1:0) || x[1].n[0].localeCompare(y[1].n[0]));
   view.innerHTML = `<section class="hero"><h1>${T(['Mix lab','混合实验室'])}</h1><p>${t1(['Pick two. Glowing tiles have an answer.','选两样。发亮的格子有答案。'])}</p></section>
     <div id="slots" class="slots"></div><div id="result"></div>
-    ${SHELF.map(([id,name,items]) => `<h4 class="${id}">${t1(name)}</h4><div class="shelf ${id}">${items.map(([k,i,en,zh]) => `<button data-k="${k}"><i>${i}</i><span>${lang==='en'?en:lang==='zh'?zh:zh+'<br><small>'+en+'</small>'}</span></button>`).join('')}</div>`).join('')}`;
+    <input id="sq" type="search" placeholder="${lang==='en'?'Find a substance…':'找物质…'}" value="${esc(shelfQ)}">
+    ${GROUPS.map(([id,name]) => `<div class="grp"><h4>${t1(name)}</h4><div class="shelf ${id}">${items(id).map(([k,v]) => `<button data-k="${k}" data-s="${esc([v.n[0],v.n[1],k].join(' ').toLowerCase())}"><i>${v.i}</i><span>${lang==='en'?v.n[0]:lang==='zh'?v.n[1]:v.n[1]+'<br><small>'+v.n[0]+'</small>'}</span>${v.f?`<small class="f">${v.f}</small>`:''}</button>`).join('')}</div></div>`).join('')}`;
+  const find = () => { const q = shelfQ.trim().toLowerCase(); $$('.shelf button').forEach(b => b.hidden = q && !b.dataset.s.includes(q)); $$('.grp').forEach(g => g.hidden = !$$('button',g).some(b => !b.hidden)); };
+  $('#sq').oninput = e => { shelfQ = e.target.value; find(); };
+  const show = (r, others) => {
+    stopAll();
+    $('#result').innerHTML = `<div class="result yes"><h2>✨ ${t1(r.name)}</h2>${badge(r)}<div class="eqbox">${equation(r)}</div><p class="need">${t1(['Needs','需要'])}: ${r.mix.map(k => ITEM[k] ? ITEM[k].i+' '+t1(ITEM[k].n) : '').filter(Boolean).join(' + ')}</p><div id="mp"></div>${r.care?`<p class="care">⚠️ ${T(r.care)}</p>`:''}<a class="btn" href="#r-${r.id}">${t1(['X-ray, atoms and the proof ›','看透视、原子和原理 ›'])}</a>
+      ${others.length>1?`<p class="small">${t1([`${others.length} experiments use this pair:`,`有${others.length}个实验用到这一对：`])}</p><div class="others">${others.map(o => `<button data-r="${o.id}" class="${o===r?'on':''}">${t1(o.name)}</button>`).join('')}</div>`:''}</div>`;
+    player($('#mp'), r, 'exp');
+    $$('.others button').forEach(b => b.onclick = () => show(byId(b.dataset.r), others));
+  };
   const draw = () => {
     stopAll();
     const p = partners(picked.length===1 ? picked[0] : null);
@@ -179,16 +220,17 @@ function mix(){
     $('#slots').innerHTML = [0,1].map(i => `<div class="slot">${picked[i] ? `<i>${ITEM[picked[i]].i}</i>${t1(ITEM[picked[i]].n)}` : '?'}</div>`).join('<b>+</b>') + (picked.length?'<button id="clear">✕</button>':'');
     const c = $('#clear'); if (c) c.onclick = () => { picked=[]; draw(); };
     const out = $('#result'); out.innerHTML = '';
+    if (picked.length===1) { const solo = REACTIONS.filter(r => r.mix.length===1 && r.mix[0]===picked[0]); if (solo.length) { show(solo[0], solo); view.scrollTo({top:0, behavior:"smooth"}); } return; }
     if (picked.length<2) return;
     const o = outcome(...picked);
     if (o.type==='danger') out.innerHTML = `<div class="result danger"><h2>⛔ ${t1(['STOP. Never mix these!','停！绝对不要混！'])}</h2><p>${T(o.text)}</p><p>${t1(['If it happens: leave the room, get fresh air, tell a grown-up, call 999.','如果不小心混了：马上离开房间到通风处，告诉大人，打999。'])}</p></div>`;
-    else if (o.type==='none') out.innerHTML = `<div class="result none"><h2>😐 ${t1(['No chemical reaction','没有化学反应'])}</h2><p>${T(o.text)}</p></div>`;
+    else if (o.type==='none') out.innerHTML = `<div class="result none"><h2>😐 ${t1(['No chemical reaction on their own','单这两样没有化学反应'])}</h2><p>${T(o.text)}</p>${o.rs.length?`<p class="small">${t1(['With something extra:','加上别的东西就会：'])} ${o.rs.map(r => `<a href="#r-${r.id}">${t1(r.name)}</a>`).join(' · ')}</p>`:''}</div>`;
     else if (o.type==='unknown') out.innerHTML = `<div class="result none"><h2>🤷 ${t1(['This pair is not in the app','这一对还没收录'])}</h2><p>${t1(['That does not mean it is safe. Never try an unknown mix.','这不代表安全。不认识的组合绝对不要试。'])}</p></div>`;
-    else { const r = o.r; out.innerHTML = `<div class="result yes"><h2>✨ ${t1(r.name)}</h2>${badge(r)}<div class="eqbox">${equation(r)}</div><div id="mp"></div>${r.care?`<p class="care">⚠️ ${T(r.care)}</p>`:''}<a class="btn" href="#r-${r.id}">${t1(['X-ray, atoms and the proof ›','看透视、原子和原理 ›'])}</a></div>`; player($('#mp'), r, 'exp'); }
+    else show(o.rs[0], o.rs);
     view.scrollTo({top:0, behavior:'smooth'});
   };
   $$('.shelf button').forEach(b => b.onclick = () => { const k=b.dataset.k; if (picked.includes(k)) picked = picked.filter(x=>x!==k); else if (picked.length>=2) picked=[k]; else picked.push(k); draw(); });
-  draw();
+  draw(); find();
 }
 
 // ---------- quiz ----------
@@ -217,13 +259,13 @@ function safety(){
   view.innerHTML = `<section class="hero"><h1>${T(['Safety first','安全第一'])}</h1></section>
     <div class="box"><h3>${t1(['The three labels','三种标签'])}</h3>${Object.keys(SAFE).map(k => `<p>${badge({safe:k})}</p>`).join('')}
       <p>${T(['Even “home” ones need a grown-up beside you, goggles, and washing hands after. Never taste anything.','就算“在家做”的实验也要大人在旁、戴护目镜、做完洗手。什么都不要尝。'])}</p></div>
-    <div class="box danger"><h3>⛔ ${t1(['Never mix these','这些绝对不能混'])}</h3>${DANGER.map(([a,b,t]) => `<p><b>${ITEM[a].i} ${t1(ITEM[a].n)} + ${ITEM[b].i} ${t1(ITEM[b].n)}</b><br>${T(t)}</p>`).join('')}
+    <div class="box danger"><h3>⛔ ${t1(['Never mix these','这些绝对不能混'])}</h3>${DANGERS.map(([a,b,t]) => `<p><b>${ITEM[a].i} ${t1(ITEM[a].n)} + ${ITEM[b].i} ${t1(ITEM[b].n)}</b><br>${T(t)}</p>`).join('')}
       <p class="small">${t1(['The bleach and peroxide warnings match the','漂白水和双氧水的警告对照过'])} <a href="https://www.nj.gov/health/workplacehealthandsafety/occupational-health-surveillance/Hazard_Alert-Mixing-Cleaners.pdf" target="_blank" rel="noopener">New Jersey Health Department</a>. ${t1(['Drain cleaner + toilet cleaner is general advice, not checked there.','通渠剂+洁厕剂是一般常识，该资料没有提到。'])}</p></div>
     <div class="box"><h3>🆘 ${t1(['If something goes wrong (Malaysia)','出事了怎么办（马来西亚）'])}</h3><p>${T(['Emergency: 999. National Poison Centre (USM): 04-653 6999, Monday to Friday 8am to 10pm, weekends and holidays 8am to 5pm. Rinse skin or eyes with lots of running water for a long time, and get a grown-up at once.','紧急电话：999。国家毒物中心（USM）：04-653 6999，周一至周五早8点至晚10点，周末和假日早8点至下午5点。皮肤或眼睛沾到，用大量清水长时间冲洗，马上叫大人。'])}</p></div>
     <div class="box"><h3>ℹ️ ${t1(['What this app is and is not','这个应用能做什么、不能做什么'])}</h3><ul>
-      <li>${T([`It has ${REACTIONS.length} chosen reactions, not every reaction in the world. Chemists know many millions.`,`收录了${REACTIONS.length}个精选反应，不是世界上所有反应。已知的反应有千千万万。`])}</li>
+      <li>${T([`It has ${REACTIONS.length} chosen experiments, not every reaction in the world. Chemists know many millions.`,`收录了${REACTIONS.length}个精选实验，不是世界上所有反应。已知的反应有千千万万。`])}</li>
       <li>${T(['The 3D views are drawings to help you understand. They are not experiments and prove nothing by themselves.','3D画面是帮助理解的示意图，不是实验，本身不能证明任何事。'])}</li>
-      <li>${T([`Every equation is checked by the computer so atoms and charges balance. ${checked} of ${REACTIONS.length} reactions have an outside page linked: ${eqs} where the equation matched, ${checked-eqs} where only what happens matched. The other words on each page (history, uses, evidence) were not all checked.`,`每个方程式都由电脑核对过原子和电荷守恒。${REACTIONS.length}个反应中有${checked}个附有外部资料：${eqs}个对照了方程式，${checked-eqs}个只对照了现象。页面上其他文字（历史、用途、证据）没有全部核对。`])}</li>
+      <li>${T([`Every equation is checked by the computer so atoms and charges balance. ${checked} of ${REACTIONS.length} experiments have an outside page linked: ${eqs} where the equation matched, ${checked-eqs} where only what happens matched. The other ${REACTIONS.length-checked} are standard school chemistry that was not compared with an outside page. The other words on each page (history, uses, evidence) were not all checked.`,`每个方程式都由电脑核对过原子和电荷守恒。${REACTIONS.length}个实验中有${checked}个附有外部资料：${eqs}个对照了方程式，${checked-eqs}个只对照了现象。其余${REACTIONS.length-checked}个是常见课本内容，没有对照外部资料。页面上其他文字（历史、用途、证据）没有全部核对。`])}</li>
       <li>${T(['The evidence text describes real tests and history. Nothing was tested in a real lab for this app.','“证据”说的是真实的检验方法和历史。本应用没有在实验室里做过任何实测。'])}</li></ul></div>`;
 }
 
@@ -248,6 +290,6 @@ $$('#langs button').forEach(b => b.onclick = () => { lang=b.dataset.l; store.set
 if (store.get('dark','0')==='1') document.documentElement.classList.add('dark');
 $('#theme').onclick = () => { const d = document.documentElement.classList.toggle('dark'); store.set('dark', d?'1':'0'); };
 addEventListener('hashchange', route);
-window.CHEM = {REACTIONS, outcome, ITEM};
+window.CHEM = {REACTIONS, outcome, ITEM, FAM};
 chrome(); route();
 if ('serviceWorker' in navigator && location.protocol==='https:' && !/claude|anthropic/i.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(()=>{});

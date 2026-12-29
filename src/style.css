@@ -72,3 +72,15 @@ h4{margin:14px auto 6px;font-size:14px;color:var(--muted)}
 .quiz .qq{font-size:16px}.opt{display:block;width:100%;text-align:left;margin-top:8px;padding:11px}.opt:disabled{cursor:default;color:var(--ink)}
 .opt.right{background:#daf5df;border-color:#2f9e44;color:#14501f}.opt.wrong{background:#ffe0dc;border-color:#c0392b;color:#5c150d}
 .empty{text-align:center;color:var(--muted);padding:30px}
+
+.famh{margin:18px auto 0;font-size:17px;line-height:1.3}.famh em{font-style:normal;font-size:12px;background:var(--soft);color:var(--acc);border-radius:99px;padding:2px 9px;vertical-align:2px}
+.famd{margin:2px auto 0;font-size:13px;color:var(--muted)}
+.eq .term{white-space:nowrap}
+.ecnd{display:block;font-size:10px;font-weight:400;color:var(--muted);line-height:1}
+.eq b{display:inline-block;vertical-align:middle;text-align:center}
+#sq{display:block;width:100%;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card);margin-top:8px}
+.shelf button small.f{font-size:9.5px;opacity:.65}
+.shelf button[hidden],.grp[hidden]{display:none}
+.grp h4{margin:14px auto 6px}
+.need{font-size:13px;margin:8px 0 0}
+.others{display:flex;flex-direction:column;gap:6px}.others button{text-align:left;font-size:13px}

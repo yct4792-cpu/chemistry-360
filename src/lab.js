@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
-import {SP, EL} from '../data/species.js';
+import {EL} from '../data/species.js';
+import {SP} from '../data/all.js';
 
 const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
 const clamp = (x,a=0,b=1) => Math.max(a, Math.min(b, x));
@@ -70,10 +71,11 @@ function makeKit(g, ticks){
   // liquid: cylinder that can change colour
   K.liquid = (o) => {
     const {x=0,y=.06,z=0,rb,rt=rb,h,from,to,at=[.1,.8],op} = o;
-    const m = liquidMat(from, op);
+    const deep = c => { const q={}; new THREE.Color(c).getHSL(q, THREE.SRGBColorSpace); return q.s*clamp((.95-q.l)*2.2); };
+    const base = op ?? .62, m = liquidMat(from, base + (.9-base)*deep(from));
     const body = add(g, cyl(rt,rb,h), m, x, y+h/2, z); body.renderOrder = 2;
     const top = add(g, cyl(rt,rt,.02), liquidMat(from, .35), x, y+h, z); top.renderOrder = 3;
-    if (to) ticks.push(p => { const u = ease((p-at[0])/(at[1]-at[0])); mixColor(m, from, to, u); mixColor(top.material, from, to, u); });
+    if (to) ticks.push(p => { const u = ease((p-at[0])/(at[1]-at[0])); mixColor(m, from, to, u); m.opacity = base + (.9-base)*(deep(from)*(1-u)+deep(to)*u); mixColor(top.material, from, to, u); });
     return {body, top, mat:m};
   };
   // bubbles rising inside a round column
@@ -91,7 +93,7 @@ function makeKit(g, ticks){
   };
   // grains that form in the liquid and settle to the bottom
   K.precip = (n, {x=0,z=0,r,y0,y1,color,size=.085,shine=0}) => {
-    const mesh = new THREE.InstancedMesh(shine? new THREE.OctahedronGeometry(1) : ball(1,8), shine? metal(color,{metalness:.7}) : std(color,{roughness:.9}), n);
+    const mesh = new THREE.InstancedMesh(shine? new THREE.OctahedronGeometry(1) : ball(1,8), shine? metal(color,{metalness:.7}) : std(color,{roughness:.9, envMapIntensity:.2, emissive:color, emissiveIntensity:.12}), n);
     const q = rng(n*31+3), seeds = Array.from({length:n}, () => [q()*Math.PI*2, Math.sqrt(q())*r*.9, q(), q(), .6+q()*.7]);
     const o = new THREE.Object3D(); g.add(mesh); mesh.frustumCulled = false;
     ticks.push((p,t) => {
@@ -162,6 +164,167 @@ function makeKit(g, ticks){
 // Each returns the space inside, used by the x-ray view: {c:[x,y,z], r:[rx,ry,rz]}.
 const inRound = (y0,y1,r,x=0) => ({c:[x,(y0+y1)/2,0], r:[r,(y1-y0)/2,r]});
 const S = {
+  jar(K,o){ // gas jar with a spoon holding the burning element
+    K.glass([[0,0],[1.15,0],[1.25,.12],[1.25,2.7],[.85,3.0],[.85,3.15]]);
+    add(K.g,cyl(.03,.03,3.2,false,8),metal('#59616e'),.1,2.6,0); add(K.g,cyl(1,1,.07),std('#8fb7cf',{transparent:true,opacity:.45}),.1,3.2,0);
+    add(K.g,new THREE.SphereGeometry(.3,24,12,0,6.29,Math.PI/2,Math.PI/2),metal('#59616e',{side:THREE.DoubleSide}),.1,1.15,0);
+    const m=std(o.item,{roughness:.6}); const bits=add(K.g,new THREE.DodecahedronGeometry(.22),m,.1,1.1,0);
+    K.ticks.push(p=>bits.scale.setScalar(Math.max(.35,1-ease(p)*.6)));
+    K.flame({x:.1,y:1.15,h:.9,r:.3,color:o.flame,when:[.1,.86]});
+    const glow=sprite(o.flame,2.6,0); glow.position.set(.1,1.4,.2); K.g.add(glow); K.ticks.push((p,t)=>glow.material.opacity=p>.1&&p<.86?.5+Math.sin(t*14)*.12:0);
+    K.puffs(20,{y:1.3,h:1.5,r:.55,color:o.smoke,size:.55,when:[.15,1]});
+    K.precip(90,{r:1.05,y0:.1,y1:2.2,color:o.smoke,size:.05});
+    return inRound(.2,2.5,.95);
+  },
+  dish(K,o){ // a powder in a dish under a lamp
+    K.glass([[0,0],[1.5,0],[1.6,.1],[1.65,.55]]);
+    const m=std(o.from,{roughness:.9}); const q=rng(15); for(let i=0;i<260;i++){ const a=q()*6.28, d=Math.sqrt(q())*1.35; add(K.g,new THREE.DodecahedronGeometry(.1),m,Math.cos(a)*d,.12+q()*.14*(1.4-d),Math.sin(a)*d,q()*3,q()*3,0); }
+    K.ticks.push(p=>mixColor(m,o.from,o.to,ease((p-.12)/.8)));
+    add(K.g,cyl(.5,.32,.55),std('#444c58'),1.7,2.7,0,0,0,.8); add(K.g,ball(.3),new THREE.MeshBasicMaterial({color:'#ffe066',toneMapped:false}),1.45,2.45,0);
+    const rays=[]; for(let i=0;i<8;i++) rays.push(add(K.g,cyl(.025,.025,.4,false,6),new THREE.MeshBasicMaterial({color:'#ffc400',toneMapped:false}),0,0,0,0,0,-.75));
+    K.ticks.push((p,t)=>rays.forEach((s,i)=>{ const u=(t*.6+i/8)%1; s.position.set(1.35-u*1.5+(i%3-1)*.35,2.3-u*1.9,(i%3-1)*.3); s.visible=p>.05; }));
+    return inRound(.08,.7,1.3);
+  },
+  coal(K,o){
+    add(K.g,box(3,.6,1.6),metal('#4a505b'),0,.8,0); for(const x of [-1.3,1.3]) for(const z of [-.6,.6]) add(K.g,box(.12,.5,.12),metal('#30343c'),x,.25,z);
+    const q=rng(52), mats=[]; for(let i=0;i<60;i++){ const m=std('#232326',{roughness:1,emissive:'#ff5a00',emissiveIntensity:0}); mats.push(m); add(K.g,new THREE.DodecahedronGeometry(.18+q()*.08),m,(q()-.5)*2.6,1.15+q()*.18,(q()-.5)*1.2,q()*3,q()*3,0); }
+    K.ticks.push((p,t)=>mats.forEach((m,i)=>m.emissiveIntensity=p>.03?ease(p*2)*(.35+.3*Math.sin(t*3+i*1.7))*(i%3?1:.3):0));
+    for(let i=0;i<9;i++) add(K.g,cyl(.025,.025,1.7,false,8),metal('#9aa4b2'),-1.3+i*.325,1.62,0,Math.PI/2);
+    for(const x of [-.8,0,.8]) K.flame({x,y:1.3,h:.45,r:.14,color:o.flame,when:[.1,.95]});
+    K.puffs(14,{y:1.9,h:1.7,r:.8,color:'#c3cbd6'});
+    return inRound(1.0,1.6,1.1);
+  },
+  plate(K,o){
+    K.beaker(0,0,0,1.5,2.3); K.liquid({rb:1.42,h:1.7,from:o.liq,to:o.liqTo,op:.5});
+    add(K.g,box(.34,2.2,.12),metal('#3f4652'),-.6,1.7,0); add(K.g,box(.34,2.2,.12),metal('#3f4652'),.6,1.7,0);
+    const c=add(K.g,box(.44,1.45,.2),metal(o.coat,{transparent:true,roughness:.55}),-.6,1.33,0); K.ticks.push(p=>{ c.material.opacity=ease(p); c.visible=p>.03; });
+    K.bubbles(34,{x:.6,r:.25,y0:.7,y1:1.75,size:.055});
+    add(K.g,tube([[-.6,2.8,0],[-.9,3.6,0],[-.2,3.8,0]],.035),std('#222')); add(K.g,tube([[.6,2.8,0],[.9,3.6,0],[.2,3.8,0]],.035),std('#d33'));
+    add(K.g,box(.7,.45,.4),std('#2f7d4a'),0,3.8,0);
+    return inRound(.2,1.8,1.2);
+  },
+  battery(K,o){
+    for(const [x,el,liq] of [[-1.05,o.a,o.la],[1.05,o.b,o.lb]]){ K.beaker(x,0,0,.72,1.6); K.liquid({x,rb:.66,h:1.05,from:liq,op:.55}); add(K.g,box(.3,1.8,.14),metal(el),x,1.35,0); }
+    add(K.g,tube([[-.75,1.0,0],[-.6,1.95,0],[0,2.15,0],[.6,1.95,0],[.75,1.0,0]],.12),std('#f1e4bd',{transparent:true,opacity:.85}));
+    const pts=[[-1.05,2.25,0],[-1.2,3.1,0],[-.5,3.45,0],[0,3.3,0],[.5,3.45,0],[1.2,3.1,0],[1.05,2.25,0]];
+    add(K.g,tube(pts,.04),std('#2b2f36'));
+    add(K.g,cyl(.26,.26,.2),std('#777f8c'),0,3.3,0); const lm=std('#ffd23a',{transparent:true,opacity:.92}); add(K.g,ball(.27),lm,0,3.55,0);
+    const glow=sprite('#ffd23a',1.8,0); glow.position.set(0,3.6,.1); K.g.add(glow);
+    K.ticks.push(p=>{ const on=p>.08&&p<.97; glow.material.opacity=on?.65:0; lm.emissive.set('#ffb000'); lm.emissiveIntensity=on?.9:0; });
+    const curve=new THREE.CatmullRomCurve3(pts.map(a=>V(...a))), e=[]; for(let i=0;i<9;i++) e.push(add(K.g,ball(.075,8),new THREE.MeshBasicMaterial({color:'#1d8cff',toneMapped:false}),0,0,0));
+    K.ticks.push((p,t)=>e.forEach((s,i)=>{ s.position.copy(curve.getPoint((t*.18+i/9)%1)); s.visible=p>.08&&p<.97; }));
+    return inRound(.2,1.2,1.6);
+  },
+  mirror(K){
+    K.glass([[0,0],[.4,.08],[.68,.3],[.8,.65],[.8,3.3]],0,.35,0);
+    add(K.g,cyl(1.15,1.15,.8,true),glassMat(),0,.5,0);
+    const l=K.liquid({rb:.73,y:.62,h:1.9,from:'#eef4f6',to:'#d9d2c4',op:.4});
+    const sm=metal('#e8edf3',{roughness:.04,metalness:1,envMapIntensity:1.6,transparent:true,opacity:0});
+    const coat=add(K.g,lathe([[0,0],[.39,.09],[.66,.31],[.775,.65],[.775,2.2]]),sm,0,.36,0);
+    K.ticks.push(p=>{ const u=ease((p-.15)/.75); sm.opacity=u; coat.visible=u>.01; });
+    add(K.g,cyl(.18,.18,.6),std('#c9975f'),0,3.9,0);
+    return inRound(.6,2.4,.6);
+  },
+  campfire(K){
+    for(let i=0;i<9;i++){ const a=i/9*6.283; add(K.g,new THREE.DodecahedronGeometry(.27),std('#8d929b',{roughness:1}),Math.cos(a)*1.55,.2,Math.sin(a)*1.55,i,i*2,0); }
+    const logs=std('#7a4a26',{roughness:.95}); for(let i=0;i<5;i++){ const a=i/5*6.283; add(K.g,cyl(.17,.2,1.9),logs,Math.cos(a)*.45,.72,Math.sin(a)*.45,Math.sin(a)*.62,0,-Math.cos(a)*.62); }
+    K.ticks.push(p=>mixColor(logs,'#7a4a26','#2a2522',ease((p-.2)/.75)));
+    for(const [x,z,h,r] of [[0,0,2.1,.55],[-.45,.25,1.3,.34],[.45,-.15,1.4,.34]]) K.flame({x,y:.35,z,h,r,color:'#ff7a12',when:[.04,.93]});
+    K.puffs(22,{y:2.2,h:2,r:.5,color:'#aab2bd'}); K.precip(60,{r:1,y0:.06,y1:.5,color:'#c9c6c0',size:.06});
+    return inRound(.3,2.0,.9);
+  },
+  car(K){
+    const body=std('#d9434a',{metalness:.45,roughness:.28});
+    add(K.g,box(3.6,.7,1.5),body,0,.95,0); add(K.g,box(2,.65,1.4),body,-.2,1.6,0);
+    for(const x of [-.75,.35]) add(K.g,box(.85,.45,1.44),std('#8fc7e8',{metalness:.5,roughness:.1}),x,1.62,0);
+    const wheels=[]; for(const x of [-1.15,1.15]) for(const z of [-.78,.78]){ const w=new THREE.Group(); w.position.set(x,.55,z); K.g.add(w); add(w,cyl(.45,.45,.28),std('#22252b'),0,0,0,Math.PI/2); add(w,box(.55,.09,.3),metal('#cfd6de'),0,0,0); wheels.push(w); }
+    add(K.g,cyl(.11,.11,.9),metal('#8b929d'),-2.1,.65,.35,0,0,Math.PI/2);
+    K.ticks.push((p,t)=>wheels.forEach(w=>w.rotation.z=-t*(p>.02&&p<.99?5:0)));
+    K.puffs(20,{x:-2.6,y:.65,z:.35,h:1.3,r:.4,color:'#b9c2cd',size:.45});
+    add(K.g,box(5,.08,2.6),std('#7d8591'),0,.04,0);
+    return {c:[0,.95,0], r:[1.5,.4,.6]};
+  },
+  rain(K){
+    add(K.g,cyl(2.6,2.6,.14),std('#79b86a'),0,.07,0); add(K.g,cyl(1.1,1.1,.05),liquidMat('#4aa8e8',.75),.6,.17,.5);
+    for(const [x,y,z,s] of [[-1,3.3,0,.6],[-.2,3.5,0,.8],[.7,3.3,0,.65],[1.4,3.2,-.2,.45]]) add(K.g,ball(s),std('#9aa3b4',{roughness:1}),x,y,z);
+    add(K.g,box(.5,1.5,.5),std('#a36a4a'),-1.6,.85,-.5); K.puffs(12,{x:-1.6,y:1.6,z:-.5,h:1.5,r:.25,color:'#8b919c'});
+    for(const [x,z] of [[1.7,-.6],[1.3,-1.2]]) add(K.g,new THREE.ConeGeometry(.45,1.1,8),std('#3f8f4a'),x,.7,z);
+    const q=rng(61), drops=[]; for(let i=0;i<70;i++) drops.push([add(K.g,cyl(.018,.018,.18,false,5),liquidMat('#2f8fe0',.9),0,0,0),(q()-.5)*3,(q()-.5)*1.6,q()]);
+    K.ticks.push((p,t)=>drops.forEach(([d,x,z,ph])=>{ const u=(t*.8+ph)%1; d.position.set(x,3-u*2.8,z); d.visible=p>.1; }));
+    return inRound(1.0,3.0,1.4);
+  },
+  statue(K){
+    const m=std('#e9e4d8',{roughness:.55});
+    add(K.g,box(1.5,.8,1.2),std('#b9b2a4',{roughness:.9}),0,.4,0);
+    add(K.g,lathe([[0,0],[.55,0],[.42,.5],[.3,1.0],[.38,1.35],[.14,1.55]]),m,0,.8,0); const head=add(K.g,ball(.3),m,0,2.6,0);
+    for(const s of [-1,1]) add(K.g,cyl(.08,.1,.9),m,s*.45,1.85,0,0,0,s*.55);
+    const q=rng(63), pits=[]; for(let i=0;i<80;i++){ const a=q()*6.28, h=q(); const r=.55-h*.2; pits.push(add(K.g,ball(.035+q()*.03,8),std('#8c8373',{roughness:1}),Math.cos(a)*r*.93,.85+h*1.2,Math.sin(a)*r*.93)); }
+    K.ticks.push(p=>{ pits.forEach((d,i)=>d.visible=p>.1+i/100); mixColor(m,'#e9e4d8','#b9b09c',ease(p)); head.scale.setScalar(1-ease(p)*.08); });
+    for(const [x,y,z,s] of [[-.7,3.7,0,.45],[0,3.85,0,.6],[.7,3.7,0,.45]]) add(K.g,ball(s),std('#9aa3b4',{roughness:1}),x,y,z);
+    const drops=[]; for(let i=0;i<40;i++) drops.push([add(K.g,cyl(.016,.016,.16,false,5),liquidMat('#2f8fe0',.9),0,0,0),(q()-.5)*2,(q()-.5)*1.2,q()]);
+    K.ticks.push((p,t)=>drops.forEach(([d,x,z,ph])=>{ const u=(t*.8+ph)%1; d.position.set(x,3.4-u*3.2,z); }));
+    return inRound(.9,2.8,.6);
+  },
+  coat(K,o){ // an object whose surface slowly changes
+    const m=metal(o.from,{roughness:.22});
+    add(K.g,box(2.2,.25,1.4),std('#c9975f'),0,.12,0);
+    const g=new THREE.Group(); g.position.set(0,.25,0); K.g.add(g);
+    add(g,cyl(.75,.85,.3),m,0,.15,0); add(g,lathe([[0,0],[.5,0],[.34,.5],[.24,1.0],[.34,1.35],[.12,1.55]]),m,0,.3,0); add(g,ball(.34),m,0,2.05,0); add(g,torus(.34,.06),m,0,1.65,0,Math.PI/2);
+    const q=rng(71), bits=[]; for(let i=0;i<140;i++){ const a=q()*6.28, h=q(); const r=h<.45?.55-h*.6:.29; bits.push(add(g,ball(.03+q()*.035,6),std(o.to,{roughness:.95}),Math.cos(a)*r,.35+h*1.4,Math.sin(a)*r)); }
+    K.ticks.push(p=>{ const u=ease(p); bits.forEach((b,i)=>b.visible=p>.08+i/170); mixColor(m,o.from,o.to,u); m.metalness=.85-.55*u; m.roughness=.22+.6*u; });
+    add(K.g,box(.95,.7,.06),std('#ffffff'),1.9,.45,.2,-.25,-.3,0); const marks=[]; for(let i=0;i<7;i++) marks.push(add(K.g,box(.08,.3,.02),std('#e5804a'),1.58+i*.11,.46,.34,-.25,-.3,0));
+    K.ticks.push(p=>marks.forEach((d,i)=>d.visible=p>=i/7));
+    return inRound(.4,2.3,.8);
+  },
+  soil(K){
+    add(K.g,box(4,1.4,1.6),liquidMat('#8a5a34',.55),0,.7,0); add(K.g,box(4,.2,1.6),std('#5f3d22',{roughness:1}),0,.1,0);
+    const g=std('#2f9e44',{roughness:.6,side:THREE.DoubleSide}), stems=new THREE.Group(); K.g.add(stems);
+    for(const x of [-1.2,0,1.2]){ add(stems,cyl(.05,.07,1.3),g,x,2,0); for(let i=0;i<6;i++){ const a=i*2.3; const l=add(stems,ball(.25,10),g,x+Math.cos(a)*.3,1.7+i*.18,Math.sin(a)*.3,0,-a,.4); l.scale.set(1.3,.12,.6); }
+      for(let i=0;i<4;i++) add(K.g,tube([[x,1.4,0],[x+(i-1.5)*.2,1.0,.82],[x+(i-1.5)*.4,.45,.83]],.022),std('#e8d9b5')); }
+    K.ticks.push(p=>stems.scale.set(1,.75+ease(p)*.3,1));
+    const q=rng(73), bugs=[]; for(let i=0;i<50;i++){ const b=add(K.g,new THREE.CapsuleGeometry(.04,.1,4,8),std(i%2?'#9ee04f':'#f2b01e'),0,0,0,0,0,q()*3); bugs.push([b,(q()-.5)*3.7,.3+q()*.9,q()*6]); }
+    K.ticks.push((p,t)=>bugs.forEach(([b,x,y,ph],i)=>{ b.position.set(x+Math.sin(t+ph)*.08,y+Math.cos(t*1.3+ph)*.05,.82); b.visible=p>i/80; }));
+    return {c:[0,.75,0], r:[1.7,.55,.6]};
+  },
+  apple(K){
+    add(K.g,cyl(2.1,2.0,.14),std('#eef1f4'),0,.07,0);
+    const skin=std('#d62f3a',{roughness:.35});
+    const halves=[-.95,.95].map((x,i)=>{ const g=new THREE.Group(); g.position.set(x,.14,0); g.rotation.y=i?-.3:.3; K.g.add(g);
+      add(g,new THREE.SphereGeometry(.85,40,20,0,6.29,Math.PI/2,Math.PI/2),skin,0,.85,0);
+      const m=std('#fbf3d0',{roughness:.8}); add(g,cyl(.83,.83,.04),m,0,.87,0);
+      for(let k=0;k<5;k++){ const a=k*1.256; add(g,ball(.07,8),std('#5a3418'),Math.cos(a)*.2,.9,Math.sin(a)*.2).scale.y=.4; }
+      return m; });
+    K.ticks.push(p=>{ mixColor(halves[0],'#fbf3d0','#a8733c',ease((p-.1)/.85)); mixColor(halves[1],'#fbf3d0','#efe2b2',ease((p-.1)/.85)*.5); });
+    add(K.g,ball(.28),std('#ffd834'),1.8,.4,1.0).scale.x=1.4;
+    return inRound(.6,1.1,1.6);
+  },
+  tooth(K){
+    const m=new THREE.MeshPhysicalMaterial({color:'#fbfaf2',roughness:.18,clearcoat:1,envMapIntensity:.6});
+    const crown=add(K.g,lathe([[0,0],[.75,.05],[1.0,.5],[.98,1.05],[.7,1.3],[0,1.18]]),m,0,1.5,0);
+    for(const s of [-1,1]) add(K.g,lathe([[0,0],[.12,.2],[.3,1.0],[.42,1.6]]),std('#efe6cf'),s*.42,.1,0,0,0,-s*.12);
+    add(K.g,box(2.8,.7,1.5),liquidMat('#ef8f9a',.7),0,1.2,0);
+    const hole=add(K.g,ball(.3),std('#5a3a1c',{roughness:1}),.3,2.72,.45); K.ticks.push(p=>{ const u=ease((p-.3)/.65); hole.scale.set(u,u*.5,u); hole.visible=u>.02; mixColor(m,'#fbfaf2','#e9dfb8',ease(p)); });
+    const q=rng(81), bugs=[]; for(let i=0;i<26;i++) bugs.push([add(K.g,ball(.075,8),std('#7ac74f'),0,0,0),q()*6.28,q(),q()]);
+    K.ticks.push((p,t)=>bugs.forEach(([b,a,h,ph],i)=>{ b.position.set(Math.cos(a+t*.3)*1.05,1.7+h*1.1+Math.sin(t*2+ph*6)*.08,Math.sin(a+t*.3)*1.05); b.visible=p>i/40; }));
+    return inRound(1.7,2.7,.85);
+  },
+  lungs(K){
+    const wall=new THREE.MeshPhysicalMaterial({color:'#f08f9a',transparent:true,opacity:.42,roughness:.45,clearcoat:.5,side:THREE.DoubleSide,depthWrite:false});
+    for(const s of [-1,1]){ const l=add(K.g,ball(1,40),wall,s*1.05,1.7,0); l.scale.set(.85,1.45,.7); l.renderOrder=4; K.ticks.push((p,t)=>{ const b=1+Math.sin(t*2)*.04; l.scale.set(.85*b,1.45*b,.7*b); }); }
+    add(K.g,cyl(.18,.18,1.3),std('#e8c7b0'),0,3.35,0); add(K.g,tube([[0,2.75,0],[-.4,2.3,0],[-.9,2.1,0]],.1),std('#e8c7b0')); add(K.g,tube([[0,2.75,0],[.4,2.3,0],[.9,2.1,0]],.1),std('#e8c7b0'));
+    const q=rng(83), cells=[]; for(let i=0;i<56;i++){ const m=std('#7a1830',{roughness:.4}); const c=add(K.g,torus(.085,.05),m,0,0,0,q()*3,q()*3,0); cells.push([c,m,i%2?1:-1,q()*6.28,Math.sqrt(q()),q()]); }
+    K.ticks.push((p,t)=>cells.forEach(([c,m,s,a,d,ph],i)=>{ const u=(t*.14+ph)%1; c.position.set(s*1.05+Math.cos(a)*d*.6,.7+u*2.0,Math.sin(a)*d*.45); c.rotation.x+=.02; mixColor(m,'#7a1830','#ff2f3a',ease(p*1.6-i/90)); }));
+    return inRound(.6,2.9,1.6);
+  },
+  bread(K){
+    add(K.g,cyl(2.1,2.0,.14),std('#eef1f4'),0,.07,0);
+    const crumb=std('#f3e3bd',{roughness:1}), crust=std('#b5732f',{roughness:.9});
+    const g=new THREE.Group(); g.position.set(0,.14,0); K.g.add(g);
+    add(g,box(1.8,.5,1.3),crumb,0,.27,0); add(g,box(1.9,.46,.14),crust,0,.27,-.7); add(g,box(.14,.46,1.3),crust,-.95,.27,0); add(g,box(.14,.46,1.3),crust,.95,.27,0);
+    const q=rng(85), sweet=[]; for(let i=0;i<60;i++) sweet.push([add(K.g,new THREE.OctahedronGeometry(.07),metal('#ffd23a',{metalness:.5}),0,0,0),(q()-.5)*1.7,(q()-.5)*1.2,q()]);
+    K.ticks.push((p,t)=>sweet.forEach(([s,x,z,ph],i)=>{ const u=(t*.25+ph)%1; s.position.set(x,.75+u*1.1,z); s.rotation.y=t+i; s.visible=p>.15+i/90; }));
+    return inRound(.2,.75,.9);
+  },
   beaker(K,o,r){
     K.beaker(); K.liquid({rb:1.17,h:1.55,from:o.liq,to:o.liqTo});
     if (o.lumps){ const q=rng(5); for (let i=0;i<9;i++){ const m=add(K.g,new THREE.DodecahedronGeometry(.28),std(o.lumps,{roughness:.95}),(q()-.5)*1.3,.3+q()*.2,(q()-.5)*1.3,q(),q(),q()); K.ticks.push(p=>m.scale.setScalar(1-ease(p)*.8)); } K.precip(160,{r:1.1,y0:.14,y1:1.5,color:o.ppt}); }
@@ -357,12 +520,12 @@ const S = {
     K.bubbles(16,{x:.7,r:.22,y0:.6,y1:1.9,size:.05});
     return {c:[0,1.05,0], r:[1.2,.65,.75]};
   },
-  furnace(K){
+  furnace(K,o){
     add(K.g,lathe([[.9,0],[1.35,1.2],[1.15,2.6],[.6,3.7],[.6,3.9]]),new THREE.MeshPhysicalMaterial({color:'#a8552f',transparent:true,opacity:.34,roughness:.6,side:THREE.DoubleSide,depthWrite:false}),0,.2,0).renderOrder=4;
     for(const [r,y] of [[.92,.2],[1.36,1.4],[1.16,2.8],[.62,3.9]]) add(K.g,torus(r,.07),metal('#6e3b25'),0,y,0,Math.PI/2);
-    const q=rng(31), lumps=[]; for(let i=0;i<70;i++){ const h=q(), a=q()*6.28; const col=i%2?'#7e3f2a':'#30343b'; lumps.push([add(K.g,new THREE.DodecahedronGeometry(.15),std(col,{roughness:1}),0,0,0),a,Math.sqrt(q())*.8,h]); }
+    const q=rng(31), lumps=[]; for(let i=0;i<70;i++){ const h=q(), a=q()*6.28; const col=i%2?(o.c1||'#7e3f2a'):(o.c2||'#30343b'); lumps.push([add(K.g,new THREE.DodecahedronGeometry(.15),std(col,{roughness:1}),0,0,0),a,Math.sqrt(q())*.8,h]); }
     K.ticks.push((p,t)=>lumps.forEach(([m,a,d,h])=>{ const u=1-((h+t*.05)%1); m.position.set(Math.cos(a)*d,.9+u*2.7,Math.sin(a)*d*(1-u*.4)); }));
-    const iron=add(K.g,cyl(.95,.85,.6),std('#ff9a2e',{emissive:'#ff6200',emissiveIntensity:.8}),0,.5,0); K.ticks.push(p=>{ iron.scale.y=.15+ease(p); iron.position.y=.22+.3*(.15+ease(p)); });
+    const iron=add(K.g,cyl(.95,.85,.6),std(o.out||'#ff9a2e',{emissive:o.out||'#ff6200',emissiveIntensity:o.out?.35:.8}),0,.5,0); K.ticks.push(p=>{ iron.scale.y=.15+ease(p); iron.position.y=.22+.3*(.15+ease(p)); });
     const out=add(K.g,tube([[.9,.45,0],[1.7,.35,.2],[2.4,.12,.3]],.1),std('#ffb02e',{emissive:'#ff7a00',emissiveIntensity:1})); K.ticks.push(p=>out.visible=p>.55);
     add(K.g,tube([[-2.5,.9,0],[-1.6,.9,0],[-1,.8,0]],.16),metal('#7b8797'));
     K.puffs(16,{y:4.1,h:1.3,r:.35,color:'#aab3bf'});
@@ -421,12 +584,13 @@ const S = {
   stove(K,o){
     if (o.lamp){ K.glass([[0,0],[.95,0],[1.05,.5],[.7,1.1],[.25,1.3],[.25,1.5]],0,0,0); K.liquid({rb:.95,rt:.82,h:.7,from:'#dfeefc',op:.5});
       add(K.g,cyl(.3,.3,.14),metal('#9aa4b2'),0,1.55,0); add(K.g,cyl(.08,.08,1.5),std('#f4f1e6'),0,.95,0);
-      K.flame({y:1.68,h:1.25,r:.3,color:o.flame}); }
+      K.flame({y:1.68,h:o.torch?1.9:1.25,r:o.torch?.22:.3,color:o.flame}); }
     else { add(K.g,box(4,.5,2.6),std('#c9d0d9',{metalness:.6,roughness:.3}),0,.25,0); add(K.g,cyl(.85,.95,.2),std('#2f333a'),0,.58,0);
       for(let i=0;i<16;i++){ const a=i/16*6.283; K.flame({x:Math.cos(a)*.62,y:.68,z:Math.sin(a)*.62,h:.55,r:.11,color:o.flame}); }
       for(let i=0;i<4;i++){ const a=i*1.5708+.78; add(K.g,box(.9,.1,.12),metal('#22262d'),Math.cos(a)*.95,1.28,Math.sin(a)*.95,0,-a,0); }
       K.glass([[0,0],[1.05,0],[1.15,.1],[1.15,1.05]],0,1.34,0); K.liquid({rb:1.08,y:1.4,h:.7,from:'#cfeaff',op:.45});
-      K.bubbles(30,{r:1,y0:1.45,y1:2.1,when:[.4,1]}); add(K.g,cyl(.3,.3,.3),std('#111'),1.6,.55,.95); }
+      K.bubbles(30,{r:1,y0:1.45,y1:2.1,when:[.4,1]}); add(K.g,cyl(.3,.3,.3),std('#111'),1.6,.55,.95);
+      if (o.soot){ const sm=std('#141414',{roughness:1,transparent:true,opacity:0}); add(K.g,cyl(1.17,1.07,.3,true),sm,0,1.5,0); K.ticks.push(p=>sm.opacity=ease(p)*.92); K.puffs(12,{y:2.4,h:1.6,r:.5,color:'#3a3a3a',size:.3}); } }
     K.puffs(12,{y:o.lamp?3:2.3,h:1.5,r:.35,color:'#c6d6e8'});
     return inRound(o.lamp?1.6:.55,o.lamp?2.8:1.3,.75);
   },
@@ -566,7 +730,7 @@ export function experiment(host, r, st, onTick){
   const parts = new THREE.Group(); b.sc.add(parts);
   const I = S3.inside, q = rng(101);
   const perSet = r.left.reduce((s,[n])=>s+n,0) + r.right.reduce((s,[n])=>s+n,0);
-  const nSets = clamp(Math.round(34/perSet*1.6), 2, 9);
+  const nSets = clamp(Math.floor(64/perSet), 1, 9);
   const vol = Math.cbrt(I.r[0]*I.r[1]*I.r[2]);
   const scale = clamp(vol*.16, .085, .17);
   const spot = (state) => { const a=q()*6.283, d=Math.sqrt(q()), u=q();
@@ -657,8 +821,12 @@ export function atoms(host, r, st, onTick, lang){
   const mkBonds = list => list.map(([i,j,o]) => { const m = std('#aeb7c4',{roughness:.3,metalness:.45,transparent:true}); const s = offsets(o).map(off => { const k=stick(m); if(o>1) k.scale.x=k.scale.z=.7; sc.add(k); return [k,off]; }); return {i,j,m,s}; });
   const bl = mkBonds(before.bonds), br = mkBonds(after.bonds);
   const tag = (cls,text) => { const el=document.createElement('div'); el.className=cls; el.textContent=text; b.tags.append(el); return el; };
-  const sub = f => f.replace(/([A-Za-z\)])(\d+)(?![+]$)/g, (m,a,n) => a+[...n].map(d=>'₀₁₂₃₄₅₆₇₈₉'[d]).join('')).replace(/2\+$/,'²⁺').replace(/\+$/,'⁺').replace(/-$/,'⁻');
-  const labL = L.map(k => tag('mlab', sub(SP[k][0]))), labR = Rr.map(k => tag('mlab', sub(SP[k][0])));
+  const sub = f => { const [base,q] = f.split('^');
+    const t = base.replace(/([A-Za-z\)])(\d+)(?![+]$)/g, (m,a,n) => a+[...n].map(d=>'₀₁₂₃₄₅₆₇₈₉'[d]).join(''));
+    return q ? t+[...q].map(c => ({'2':'²','3':'³','4':'⁴','+':'⁺','-':'⁻'})[c]||c).join('') : t.replace(/2\+$/,'²⁺').replace(/\+$/,'⁺').replace(/-$/,'⁻'); };
+  // with many molecules, name only the first of each kind
+  const names = list => list.map((k,i) => { const el = tag('mlab', sub(SP[k][0])); el.off = list.length>10 && list.indexOf(k)!==i; return el; });
+  const labL = names(L), labR = names(Rr);
   const chargeTxt = v => v===0?'':(Math.abs(v)>1?Math.abs(v):'')+(v>0?'+':'−');
   const qtags = before.at.map((a,i) => (a.q || after.at[to[i]].q) ? tag('qlab','') : null);
   // electrons: from atoms that become more positive to atoms that become more negative
@@ -684,8 +852,8 @@ export function atoms(host, r, st, onTick, lang){
     electrons.forEach((m,k) => { const u = ease((p-.4-k*.012)/.2); m.visible = u>0 && u<1;
       m.position.copy(balls[give[k]].position).lerp(balls[get[k]].position, u); m.position.y += Math.sin(u*Math.PI)*1.2; m.position.z += Math.sin(u*Math.PI)*.8; });
     const low = (lay,i,k) => lay.at[i].clone().multiplyScalar(k).add(V(0,-lay.rad[i]-.1,0));
-    labL.forEach((el,i) => { el.hidden = p>.2; if (!el.hidden) b.place(el, low(A,i,1-.3*approach)); });
-    labR.forEach((el,i) => { el.hidden = p<.86; if (!el.hidden) b.place(el, low(B,i,.7+.3*part)); });
+    labL.forEach((el,i) => { el.hidden = el.off || p>.2; if (!el.hidden) b.place(el, low(A,i,1-.3*approach)); });
+    labR.forEach((el,i) => { el.hidden = el.off || p<.86; if (!el.hidden) b.place(el, low(B,i,.7+.3*part)); });
   }
   const frame = () => { b.size(); const d = fitDist(cam, Math.max(A.W,B.W)/2*.92+.2, Math.max(A.H,B.H)/2+.2)+1; ctl.target.set(0,0,0); cam.position.set(d*.06,d*.08,d); ctl.minDistance=d*.25; ctl.maxDistance=d*2.4; };
   let t=0;
